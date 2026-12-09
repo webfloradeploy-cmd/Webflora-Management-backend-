@@ -69,6 +69,10 @@ const quotationSchema = new mongoose.Schema({
         price: Number,
         isMonthly: { type: Boolean, default: false }
     }],
+    hideTotalInPdf: {
+        type: Boolean,
+        default: false
+    },
     termsAndConditions: [{
         type: String
     }],

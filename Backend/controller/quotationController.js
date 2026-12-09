@@ -19,7 +19,8 @@ const createQuotation = async (req, res) => {
         const {
             leadId, date, validUntil, items, totalAmount, notes, status, quotationNo,
             projectName, projectType, projectOverview, scopeOfWork, websitePages,
-            adminPanelFeatures, timeline, deliverables, paymentTerms, additionalServices, termsAndConditions
+            adminPanelFeatures, timeline, deliverables, paymentTerms, additionalServices, termsAndConditions,
+            hideTotalInPdf
         } = req.body;
         const adminId = req.user.id;
 
@@ -66,6 +67,7 @@ const createQuotation = async (req, res) => {
             deliverables: deliverables || [],
             paymentTerms: paymentTerms || [],
             additionalServices: additionalServices || [],
+            hideTotalInPdf: Boolean(hideTotalInPdf),
             termsAndConditions: termsAndConditions || [],
             notes,
             status: status || "Draft",
