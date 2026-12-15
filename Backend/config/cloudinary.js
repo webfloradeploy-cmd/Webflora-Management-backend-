@@ -19,4 +19,32 @@ const storage = new CloudinaryStorage({
   },
 });
 
+export const uploadPdfToCloudinary = async (pdfInput, filename = 'document.pdf', folder = 'webflora_documents') => {
+  try {
+    if (!process.env.CLOUDINARY_CLOUD_NAME || !process.env.CLOUDINARY_API_KEY || !process.env.CLOUDINARY_API_SECRET) {
+      return null;
+    }
+    if (!pdfInput) return null;
+
+    const base64 = Buffer.isBuffer(pdfInput)
+      ? pdfInput.toString('base64')
+      : String(pdfInput).replace(/^data:application\/pdf;base64,/, '');
+
+    const cleanName = filename.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/\.pdf$/i, '');
+    const publicId = `${cleanName}_${Date.now()}.pdf`;
+
+    const result = await cloudinary.uploader.upload(`data:application/pdf;base64,${base64}`, {
+      resource_type: 'raw',
+      folder,
+      public_id: publicId,
+      overwrite: true
+    });
+
+    return result?.secure_url || null;
+  } catch (error) {
+    console.warn('[Cloudinary PDF Upload Warning]:', error.message);
+    return null;
+  }
+};
+
 export { cloudinary, storage };

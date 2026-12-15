@@ -1,33 +1,174 @@
-import { getTransporter, getSenderDetails, isDuplicateSend, isValidEmail, verifyEmailConfig } from '../config/emailConfig.js';
+import { sendMail, getSenderDetails, isDuplicateSend, isValidEmail, verifyEmailConfig } from '../config/emailConfig.js';
 
 export { verifyEmailConfig };
 
+const escapeHtml = (value) => {
+    if (value === null || value === undefined) return '';
+    return String(value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+};
+
+const formatMultilineHtml = (value) => escapeHtml(value).replace(/\r?\n/g, '<br/>');
+
 /**
- * Common HTML email wrapper
+ * Renders a clean, email-client-safe key-value summary table
  */
-const buildEmailTemplate = ({ title, subtitle, contentHtml, footerText }) => {
+const buildDetailTable = (rows = []) => {
+    const validRows = rows.filter((r) => r && r.value !== undefined && r.value !== null && r.value !== '');
+    if (validRows.length === 0) return '';
+
+    const rowsHtml = validRows
+        .map((row, index) => {
+            const borderTop = index === 0 ? '' : 'border-top: 1px solid #e2e8f0;';
+            const valueColor = row.highlight ? '#ff4e1b' : '#0f172a';
+            const valueWeight = row.highlight ? '700' : '600';
+            const valueSize = row.highlight ? '16px' : '14px';
+            return `
+                <tr>
+                    <td class="detail-cell" style="padding: 12px 16px; ${borderTop} color: #64748b; font-size: 13px; font-weight: 500; width: 40%; vertical-align: top;">
+                        ${escapeHtml(row.label)}
+                    </td>
+                    <td class="detail-cell" style="padding: 12px 16px; ${borderTop} color: ${valueColor}; font-size: ${valueSize}; font-weight: ${valueWeight}; text-align: right; vertical-align: top; word-break: break-word;">
+                        ${row.rawHtml ? row.value : escapeHtml(row.value)}
+                    </td>
+                </tr>
+            `;
+        })
+        .join('');
+
     return `
-        <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; line-height: 1.6; color: #1f2937; max-width: 600px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 12px; overflow: hidden; background-color: #ffffff;">
-            <!-- Brand Header -->
-            <div style="background-color: #ffffff; padding: 28px 24px 20px 24px; text-align: center; border-bottom: 2px solid #ff4e1b;">
-                <div style="font-size: 14px; font-weight: 800; color: #ff4e1b; letter-spacing: 0.1em; text-transform: uppercase;">WEBFLORA TECHNOLOGIES</div>
-                <h1 style="margin: 8px 0 0 0; font-size: 22px; font-weight: 800; letter-spacing: -0.025em; color: #0f172a;">${title}</h1>
-                ${subtitle ? `<p style="margin: 6px 0 0 0; opacity: 0.85; font-size: 14px; color: #64748b;">${subtitle}</p>` : ''}
-            </div>
-            <!-- Body Content -->
-            <div style="padding: 36px 32px;">
-                ${contentHtml}
-            </div>
-            <!-- Footer -->
-            <div style="background-color: #f9fafb; color: #94a3b8; padding: 20px; text-align: center; font-size: 12px; border-top: 1px solid #f1f5f9;">
-                &copy; ${new Date().getFullYear()} Webflora Technologies &bull; ${footerText || 'Delivering Innovation'}
-            </div>
-        </div>
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: separate; border-spacing: 0; background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; margin: 22px 0;">
+            ${rowsHtml}
+        </table>
     `;
 };
 
 /**
- * Sends a welcome email to newly registered users (employees/interns)
+ * Renders a primary CTA button
+ */
+const buildButton = (href, label) => `
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 26px 0 8px 0;">
+        <tr>
+            <td align="center">
+                <a href="${escapeHtml(href)}" target="_blank" class="cta-btn" style="display: inline-block; background-color: #ff4e1b; padding: 14px 28px; font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 14px; font-weight: 600; color: #ffffff; text-decoration: none; border-radius: 8px;">
+                    ${escapeHtml(label)}
+                </a>
+            </td>
+        </tr>
+    </table>
+`;
+
+/**
+ * Renders a subtle attachment notice bar (no emojis)
+ */
+const buildAttachmentNotice = (filename, note) => `
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; background-color: #f8fafc; border-left: 3px solid #0f172a; border-radius: 6px; margin: 20px 0;">
+        <tr>
+            <td style="padding: 12px 16px; font-size: 13px; color: #334155; line-height: 1.5;">
+                <strong style="color: #0f172a;">Attached PDF:</strong> ${escapeHtml(filename)}<br/>
+                <span style="color: #64748b;">${escapeHtml(note)}</span>
+            </td>
+        </tr>
+    </table>
+`;
+
+/**
+ * Common responsive HTML email shell
+ */
+const buildEmailTemplate = ({ category, title, subtitle, preheader, contentHtml, supportEmail }) => {
+    const contactEmail = supportEmail || 'info@webfloratechnologies.com';
+    const previewText = preheader || subtitle || title;
+
+    return `<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="x-apple-disable-message-reformatting" />
+    <title>${escapeHtml(title)}</title>
+    <style>
+        @media only screen and (max-width: 600px) {
+            .email-outer { padding: 12px 8px !important; }
+            .email-card { border-radius: 10px !important; }
+            .email-pad { padding: 20px 18px !important; }
+            .email-h1 { font-size: 20px !important; }
+            .detail-cell { padding: 10px 12px !important; font-size: 13px !important; }
+            .cta-btn { display: block !important; width: 100% !important; box-sizing: border-box !important; text-align: center !important; }
+        }
+    </style>
+</head>
+<body style="margin: 0; padding: 0; background-color: #f1f5f9; font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #0f172a; -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%;">
+    <!-- Inbox preheader -->
+    <div style="display: none; max-height: 0; overflow: hidden; opacity: 0; mso-hide: all;">
+        ${escapeHtml(previewText)}
+    </div>
+
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="email-outer" style="width: 100%; background-color: #f1f5f9; padding: 28px 16px;">
+        <tr>
+            <td align="center">
+                <table role="presentation" width="600" cellpadding="0" cellspacing="0" class="email-card" style="width: 100%; max-width: 600px; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden;">
+                    <!-- Top Brand Accent -->
+                    <tr>
+                        <td style="height: 4px; background-color: #ff4e1b; font-size: 0; line-height: 0;">&nbsp;</td>
+                    </tr>
+
+                    <!-- Header -->
+                    <tr>
+                        <td class="email-pad" style="padding: 26px 32px 20px 32px; border-bottom: 1px solid #e2e8f0;">
+                            <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                                <tr>
+                                    <td style="font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #ff4e1b;">
+                                        Webflora Technologies
+                                    </td>
+                                    ${category ? `
+                                    <td align="right" style="font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: #64748b;">
+                                        ${escapeHtml(category)}
+                                    </td>` : ''}
+                                </tr>
+                            </table>
+                            <h1 class="email-h1" style="margin: 12px 0 0 0; font-size: 22px; font-weight: 700; line-height: 1.3; letter-spacing: -0.02em; color: #0f172a;">
+                                ${escapeHtml(title)}
+                            </h1>
+                            ${subtitle ? `
+                            <p style="margin: 6px 0 0 0; font-size: 14px; line-height: 1.5; color: #64748b;">
+                                ${escapeHtml(subtitle)}
+                            </p>` : ''}
+                        </td>
+                    </tr>
+
+                    <!-- Body -->
+                    <tr>
+                        <td class="email-pad" style="padding: 26px 32px; font-size: 15px; line-height: 1.65; color: #334155;">
+                            ${contentHtml}
+                        </td>
+                    </tr>
+
+                    <!-- Footer -->
+                    <tr>
+                        <td class="email-pad" style="padding: 20px 32px; background-color: #f8fafc; border-top: 1px solid #e2e8f0; font-size: 12px; line-height: 1.6; color: #64748b;">
+                            <strong style="color: #0f172a;">Webflora Technologies</strong><br/>
+                            <a href="https://www.webfloratechnologies.com" style="color: #64748b; text-decoration: none;">webfloratechnologies.com</a>
+                            &nbsp;&middot;&nbsp;
+                            <a href="mailto:${escapeHtml(contactEmail)}" style="color: #64748b; text-decoration: none;">${escapeHtml(contactEmail)}</a>
+                            <div style="margin-top: 6px; color: #94a3b8;">
+                                &copy; ${new Date().getFullYear()} Webflora Technologies. All rights reserved.
+                            </div>
+                        </td>
+                    </tr>
+                </table>
+            </td>
+        </tr>
+    </table>
+</body>
+</html>`;
+};
+
+/**
+ * Sends an onboarding email to newly registered users (employees/interns)
  */
 export const sendWelcomeEmail = async (email, password, name, role) => {
     try {
@@ -40,49 +181,45 @@ export const sendWelcomeEmail = async (email, password, name, role) => {
             return { success: true, message: 'Welcome email was already sent recently.', duplicate: true };
         }
 
-        const transporter = getTransporter();
         const sender = getSenderDetails();
-        const frontendUrl = 'https://webflora-management-frontend.vercel.app';
+        const frontendUrl = process.env.FRONTEND_URL || 'https://webflora-management-frontend.vercel.app';
 
         const contentHtml = `
-            <p style="font-size: 18px; margin: 0 0 16px 0;">Hi <strong>${name}</strong>,</p>
-            <p style="margin: 0 0 20px 0; font-size: 14px; color: #475569;">
-                You have been officially onboarded as an <strong>${role}</strong> at Webflora Technologies. Welcome to our team!
+            <p style="margin: 0 0 16px 0;">Hi <strong style="color: #0f172a;">${escapeHtml(name)}</strong>,</p>
+            <p style="margin: 0 0 18px 0;">
+                Your <strong style="color: #0f172a;">${escapeHtml(role)}</strong> account for Webflora Management is ready. Use the credentials below to sign in.
             </p>
-            
-            <div style="background-color: #fef2f2; padding: 24px; border-radius: 14px; margin: 24px 0; border: 1px solid #fee2e2;">
-                <p style="margin: 0 0 12px 0; font-weight: 800; color: #991b1b; text-transform: uppercase; font-size: 12px; letter-spacing: 0.1em;">Your Login Credentials</p>
-                <p style="margin: 6px 0; font-size: 14px;"><strong>Email:</strong> ${email}</p>
-                <p style="margin: 6px 0; font-size: 14px;"><strong>Temporary Password:</strong> <code style="background: white; padding: 3px 8px; border-radius: 4px; border: 1px solid #fca5a5; font-size: 14px;">${password}</code></p>
-            </div>
 
-            <div style="background-color: #fffbeb; padding: 14px 18px; border-radius: 10px; margin-bottom: 26px; border-left: 4px solid #f59e0b;">
-                <p style="margin: 0; color: #92400e; font-size: 13px; font-weight: 600;">Security Reminder: Please change your temporary password immediately upon your first login.</p>
-            </div>
-            
-            <div style="text-align: center; margin: 30px 0 20px 0;">
-                <a href="${frontendUrl}/login" style="background-color: #ff4e1b; color: white; padding: 14px 30px; text-decoration: none; border-radius: 10px; font-weight: 700; font-size: 15px; display: inline-block;">Access Dashboard</a>
-            </div>
+            ${buildDetailTable([
+            { label: 'Login Email', value: email },
+            { label: 'Temporary Password', value: `<code style="background: #ffffff; padding: 3px 8px; border-radius: 4px; border: 1px solid #cbd5e1; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; color: #0f172a;">${escapeHtml(password)}</code>`, rawHtml: true }
+        ])}
 
-            <p style="font-size: 13px; text-align: center; color: #6b7280; margin: 20px 0 0 0;">If you experience any issues logging in, please contact the IT team at ${sender.email}.</p>
+            <p style="margin: 16px 0 0 0; font-size: 13px; color: #64748b;">
+                Change this temporary password immediately after your first sign-in. If you run into any trouble, email <a href="mailto:${escapeHtml(sender.email)}" style="color: #ff4e1b; text-decoration: none;">${escapeHtml(sender.email)}</a>.
+            </p>
+
+            ${buildButton(`${frontendUrl}/login`, 'Sign in to Dashboard')}
         `;
 
         const mailOptions = {
             from: sender.from,
             to: email,
             replyTo: sender.replyTo,
-            subject: 'Welcome to Webflora Management System',
-            text: `Hi ${name},\n\nYou've been onboarded as an ${role} at Webflora Technologies.\nLogin Email: ${email}\nTemporary Password: ${password}\nLogin URL: ${frontendUrl}/login\n\nPlease change your password after your first login.\n\nWebflora Technologies`,
+            subject: 'Your Webflora Management account is ready',
+            text: `Hi ${name},\n\nYour ${role} account for Webflora Management is ready.\n\nLogin Email: ${email}\nTemporary Password: ${password}\nSign in: ${frontendUrl}/login\n\nPlease change your password after your first sign-in.\n\nWebflora Technologies`,
             html: buildEmailTemplate({
-                title: 'Welcome to the Team!',
-                subtitle: 'Your staff account has been created.',
+                category: 'Onboarding',
+                title: 'Your account is ready',
+                subtitle: `${role} access for Webflora Management`,
+                preheader: `Sign in to Webflora Management with your temporary credentials.`,
                 contentHtml,
-                footerText: 'Better Work, Better Life.'
+                supportEmail: sender.email
             })
         };
 
-        const info = await transporter.sendMail(mailOptions);
-        console.log(`[sendWelcomeEmail] Successfully sent to ${email} (MessageId: ${info.messageId})`);
+        const info = await sendMail(mailOptions);
+        console.log(`[sendWelcomeEmail] Successfully sent to ${email} via ${info.provider} (MessageId: ${info.messageId})`);
         return { success: true, messageId: info.messageId };
     } catch (error) {
         console.error('[sendWelcomeEmail Error]:', error.message);
@@ -106,58 +243,49 @@ export const sendHandoverEmail = async (data) => {
             return { success: true, message: 'Handover notification was already sent recently.', duplicate: true };
         }
 
-        const transporter = getTransporter();
         const sender = getSenderDetails();
-        const frontendUrl = 'https://webflora-management-frontend.vercel.app';
-        const formattedDeadline = deadline ? new Date(deadline).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' }) : 'Flexible';
+        const frontendUrl = process.env.FRONTEND_URL || 'https://webflora-management-frontend.vercel.app';
+        const formattedDeadline = deadline
+            ? new Date(deadline).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+            : 'Flexible';
 
         const contentHtml = `
-            <p style="font-size: 18px; margin: 0 0 16px 0;">Hello <strong>${name}</strong>,</p>
-            <p style="margin: 0 0 20px 0; font-size: 14px; color: #475569;">
-                You have been assigned as the lead for the following project. Please review the details below:
+            <p style="margin: 0 0 16px 0;">Hi <strong style="color: #0f172a;">${escapeHtml(name)}</strong>,</p>
+            <p style="margin: 0 0 18px 0;">
+                You have been assigned as the lead for <strong style="color: #0f172a;">${escapeHtml(projectTitle)}</strong>.
             </p>
-            
-            <div style="background-color: #fff7ed; padding: 24px; border-radius: 14px; margin: 24px 0; border: 1px solid #ffedd5;">
-                <div style="margin-bottom: 18px;">
-                    <span style="display: block; text-transform: uppercase; font-size: 10px; font-weight: 800; color: #c2410c; letter-spacing: 0.1em; margin-bottom: 4px;">Project Title</span>
-                    <strong style="font-size: 20px; color: #0f172a;">${projectTitle}</strong>
-                </div>
-                
-                <div style="margin-bottom: 16px;">
-                    <span style="display: block; text-transform: uppercase; font-size: 10px; font-weight: 800; color: #c2410c; letter-spacing: 0.1em; margin-bottom: 4px;">Deadline</span>
-                    <span style="font-size: 15px; color: #ea580c; font-weight: 700;">${formattedDeadline}</span>
-                </div>
 
-                ${instructions ? `
-                <div>
-                    <span style="display: block; text-transform: uppercase; font-size: 10px; font-weight: 800; color: #c2410c; letter-spacing: 0.1em; margin-bottom: 4px;">Instructions</span>
-                    <p style="margin: 0; font-size: 14px; color: #431407; font-style: italic;">"${instructions}"</p>
-                </div>
-                ` : ''}
-            </div>
+            ${buildDetailTable([
+            { label: 'Project', value: projectTitle },
+            { label: 'Target Deadline', value: formattedDeadline, highlight: true },
+            instructions ? { label: 'Instructions', value: instructions } : null
+        ])}
 
-            <div style="text-align: center; margin: 30px 0 20px 0;">
-                <a href="${frontendUrl}/handovers" style="background-color: #ff4e1b; color: white; padding: 14px 30px; text-decoration: none; border-radius: 10px; font-weight: 700; font-size: 15px; display: inline-block;">Explore Project</a>
-            </div>
+            <p style="margin: 16px 0 0 0; font-size: 13px; color: #64748b;">
+                Keep your daily activity logs updated for this project in the CRM.
+            </p>
 
-            <p style="color: #64748b; font-size: 13px; text-align: center; margin: 20px 0 0 0;">Please keep your daily activity logs updated for this project in the CRM dashboard.</p>
+            ${buildButton(`${frontendUrl}/handovers`, 'Open Project Handovers')}
         `;
 
         const mailOptions = {
             from: sender.from,
             to: email,
             replyTo: sender.replyTo,
-            subject: `New Project Assigned: ${projectTitle}`,
-            text: `Hello ${name},\n\nYou have been assigned as lead for project "${projectTitle}".\nDeadline: ${formattedDeadline}\n${instructions ? `Instructions: ${instructions}\n` : ''}\nLogin to explore: ${frontendUrl}/handovers\n\nWebflora Technologies`,
+            subject: `Project Assigned: ${projectTitle}`,
+            text: `Hi ${name},\n\nYou have been assigned as the lead for "${projectTitle}".\nTarget Deadline: ${formattedDeadline}\n${instructions ? `Instructions: ${instructions}\n` : ''}\nView in CRM: ${frontendUrl}/handovers\n\nWebflora Technologies`,
             html: buildEmailTemplate({
-                title: 'New Assignment',
-                subtitle: 'A project has been assigned to you.',
-                contentHtml
+                category: 'Project Handover',
+                title: 'New Project Assignment',
+                subtitle: projectTitle,
+                preheader: `You are assigned as lead for ${projectTitle} (Deadline: ${formattedDeadline}).`,
+                contentHtml,
+                supportEmail: sender.email
             })
         };
 
-        const info = await transporter.sendMail(mailOptions);
-        console.log(`[sendHandoverEmail] Successfully sent to ${email} (MessageId: ${info.messageId})`);
+        const info = await sendMail(mailOptions);
+        console.log(`[sendHandoverEmail] Successfully sent to ${email} via ${info.provider} (MessageId: ${info.messageId})`);
         return { success: true, messageId: info.messageId };
     } catch (error) {
         console.error('[sendHandoverEmail Error]:', error.message);
@@ -172,14 +300,15 @@ export const sendQuotationEmail = async (data) => {
     try {
         const {
             email,
-            clientName = "Valued Client",
-            projectName = "Project Estimation",
-            quotationNo = "Quotation",
-            projectType = "Web Development & IT Services",
-            totalAmount = "₹0",
+            clientName = 'Client',
+            projectName = 'Project Estimation',
+            quotationNo = 'Quotation',
+            projectType = 'Web Development & IT Services',
+            totalAmount = '₹0',
             subject,
             message,
-            pdfBase64
+            pdfBase64,
+            pdfUrl
         } = data;
 
         if (!isValidEmail(email)) {
@@ -191,14 +320,13 @@ export const sendQuotationEmail = async (data) => {
             return { success: true, message: 'Quotation email was already sent recently.', duplicate: true };
         }
 
-        const transporter = getTransporter();
         const sender = getSenderDetails();
 
-        const cleanSubject = (subject || `Project Quotation: ${projectName} - Webflora Technologies`)
+        const cleanSubject = (subject || `Quotation ${quotationNo}: ${projectName} - Webflora Technologies`)
             .replace(/\[Ref:[^\]]*\]/gi, '')
             .trim();
 
-        const customMessage = message || `We are pleased to present the official quotation for "${projectName}". Please review the project scope and pricing below along with the attached document.`;
+        const customMessage = message || `Please find the quotation for "${projectName}" below. The attached PDF includes the full scope, deliverables, and payment terms.`;
 
         const cleanFilename = `Quotation_${quotationNo.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`;
         const attachments = [];
@@ -210,65 +338,46 @@ export const sendQuotationEmail = async (data) => {
             });
         }
 
+        const downloadUrl = pdfUrl || null;
+
         const startsWithGreeting = /^(dear|hello|hi)\s/i.test(customMessage.trim());
-        const displayGreeting = startsWithGreeting ? '' : `<p style="font-size: 18px; margin: 0 0 16px 0;">Hello <strong>${clientName}</strong>,</p>`;
+        const displayGreeting = startsWithGreeting
+            ? ''
+            : `<p style="margin: 0 0 16px 0;">Hi <strong style="color: #0f172a;">${escapeHtml(clientName)}</strong>,</p>`;
 
         const contentHtml = `
             ${displayGreeting}
-            <p style="font-size: 14px; color: #475569; line-height: 1.6; margin: 0 0 20px 0;">
-                ${customMessage.replace(/\n/g, '<br/>')}
+            <p style="margin: 0 0 18px 0;">
+                ${formatMultilineHtml(customMessage)}
             </p>
-            
-            <div style="background-color: #fff7ed; padding: 24px; border-radius: 14px; margin: 24px 0; border: 1px solid #ffedd5;">
-                <div style="margin-bottom: 16px;">
-                    <span style="display: block; text-transform: uppercase; font-size: 10px; font-weight: 800; color: #c2410c; letter-spacing: 0.1em; margin-bottom: 4px;">Project Title</span>
-                    <strong style="font-size: 20px; color: #0f172a;">${projectName}</strong>
-                </div>
-                
-                <div style="margin-bottom: 14px;">
-                    <span style="display: block; text-transform: uppercase; font-size: 10px; font-weight: 800; color: #c2410c; letter-spacing: 0.1em; margin-bottom: 4px;">Quotation Reference</span>
-                    <span style="font-size: 15px; color: #334155; font-weight: 700;">${quotationNo}</span>
-                </div>
 
-                <div style="margin-bottom: 14px;">
-                    <span style="display: block; text-transform: uppercase; font-size: 10px; font-weight: 800; color: #c2410c; letter-spacing: 0.1em; margin-bottom: 4px;">Scope / Category</span>
-                    <span style="font-size: 14px; color: #475569; font-weight: 600;">${projectType}</span>
-                </div>
+            ${buildDetailTable([
+            { label: 'Project', value: projectName },
+            { label: 'Quotation No.', value: quotationNo },
+            { label: 'Scope', value: projectType },
+            { label: 'Estimated Total', value: totalAmount, highlight: true }
+        ])}
 
-                <div>
-                    <span style="display: block; text-transform: uppercase; font-size: 10px; font-weight: 800; color: #c2410c; letter-spacing: 0.1em; margin-bottom: 4px;">Estimated Total</span>
-                    <span style="font-size: 22px; color: #ea580c; font-weight: 800;">${totalAmount}</span>
-                </div>
-            </div>
+            ${downloadUrl ? buildButton(downloadUrl, 'Download Quotation PDF') : ''}
 
-            ${pdfBase64 ? `
-            <div style="background-color: #f0fdf4; padding: 16px 20px; border-radius: 12px; margin-bottom: 24px; border: 1px solid #bbf7d0;">
-                <p style="margin: 0; color: #166534; font-size: 13px; font-weight: 600;">
-                    📎 <strong>Official Document Attached:</strong> Please review <strong>${cleanFilename}</strong> attached to this email for full itemized scope, deliverables timeline, and terms.
-                </p>
-            </div>
-            ` : ''}
+            ${pdfBase64 ? buildAttachmentNotice(cleanFilename, 'Includes itemized scope, timeline, and terms.') : ''}
 
-            <div style="border-top: 1px solid #f1f5f9; padding-top: 20px; margin-top: 24px;">
-                <p style="color: #64748b; font-size: 13px; font-weight: 500; margin: 0;">
-                    If you have any questions or require revisions, feel free to reply directly to this email or reach us at ${sender.email}.
-                </p>
-            </div>
+            <p style="margin: 18px 0 0 0; font-size: 13px; color: #64748b;">
+                Reply directly to this email if you have questions or would like to request revisions.
+            </p>
         `;
 
-        const plainTextMessage = 
-            (startsWithGreeting ? '' : `Hello ${clientName},\n\n`) +
+        const plainTextMessage =
+            (startsWithGreeting ? '' : `Hi ${clientName},\n\n`) +
             `${customMessage}\n\n` +
-            `PROJECT DETAILS:\n` +
-            `- Project Title: ${projectName}\n` +
-            `- Quotation Reference: ${quotationNo}\n` +
+            `Quotation Summary:\n` +
+            `- Project: ${projectName}\n` +
+            `- Quotation No.: ${quotationNo}\n` +
             `- Scope: ${projectType}\n` +
             `- Estimated Total: ${totalAmount}\n\n` +
-            (pdfBase64 ? `The official quotation document (${cleanFilename}) is attached with this email.\n\n` : '') +
-            `Best regards,\n` +
-            `Webflora Technologies\n` +
-            `Email: ${sender.email}\n` +
-            `https://www.webfloratechnologies.com`;
+            (downloadUrl ? `Download PDF: ${downloadUrl}\n` : '') +
+            (pdfBase64 ? `Attached PDF: ${cleanFilename}\n\n` : '') +
+            `Regards,\nWebflora Technologies\n${sender.email}\nhttps://www.webfloratechnologies.com`;
 
         const mailOptions = {
             from: sender.from,
@@ -277,15 +386,18 @@ export const sendQuotationEmail = async (data) => {
             subject: cleanSubject,
             text: plainTextMessage,
             html: buildEmailTemplate({
-                title: 'Project Quotation',
-                subtitle: 'Formal estimation prepared for your review.',
-                contentHtml
+                category: 'Quotation',
+                title: projectName,
+                subtitle: `Reference ${quotationNo}`,
+                preheader: `Quotation ${quotationNo} for ${projectName} — Estimated total ${totalAmount}.`,
+                contentHtml,
+                supportEmail: sender.email
             }),
             attachments
         };
 
-        const info = await transporter.sendMail(mailOptions);
-        console.log(`[sendQuotationEmail] Successfully sent quotation ${quotationNo} to ${email} (MessageId: ${info.messageId})`);
+        const info = await sendMail(mailOptions);
+        console.log(`[sendQuotationEmail] Successfully sent quotation ${quotationNo} to ${email} via ${info.provider} (MessageId: ${info.messageId})`);
         return { success: true, messageId: info.messageId };
     } catch (error) {
         console.error('[sendQuotationEmail Error]:', error.message);
@@ -300,11 +412,11 @@ export const sendAgreementEmail = async (data) => {
     try {
         const {
             email,
-            clientName = "Valued Client",
-            clientCompanyName = "",
-            projectTitle = "IT Services",
-            agreementId = "WT-AGR",
-            projectType = "Web Development",
+            clientName = 'Client',
+            clientCompanyName = '',
+            projectTitle = 'IT Services',
+            agreementId = 'WT-AGR',
+            projectType = 'Web Development',
             totalCost = 0
         } = data;
 
@@ -317,60 +429,58 @@ export const sendAgreementEmail = async (data) => {
             return { success: true, message: 'Agreement email was already sent recently.', duplicate: true };
         }
 
-        const transporter = getTransporter();
         const sender = getSenderDetails();
-        const frontendUrl = 'https://webflora-management-frontend.vercel.app';
-        const formattedAmount = Number(totalCost).toLocaleString("en-IN");
+        const frontendUrl = process.env.FRONTEND_URL || 'https://webflora-management-frontend.vercel.app';
+        const formattedAmount = `INR ${Number(totalCost).toLocaleString('en-IN')}`;
 
         const contentHtml = `
-            <p style="font-size: 16px; margin: 0 0 16px 0;">Dear <strong>${clientName}</strong>,</p>
-            <p style="margin: 0 0 20px 0; font-size: 14px; color: #475569;">
-                We are excited to partner with you on <strong>"${projectTitle}"</strong>. We have generated the official IT Service Agreement for your review and digital signature.
+            <p style="margin: 0 0 16px 0;">Hi <strong style="color: #0f172a;">${escapeHtml(clientName)}</strong>,</p>
+            <p style="margin: 0 0 18px 0;">
+                The IT Service Agreement for <strong style="color: #0f172a;">${escapeHtml(projectTitle)}</strong> is ready for your review and digital signature.
             </p>
-            
-            <div style="background-color: #fff7ed; padding: 24px; border-radius: 14px; margin: 24px 0; border: 1px solid #ffedd5;">
-                <p style="margin: 0 0 12px 0; font-weight: 800; color: #c2410c; text-transform: uppercase; font-size: 11px; letter-spacing: 0.05em;">Agreement Highlights</p>
-                <p style="margin: 6px 0; font-size: 14px;"><strong>Company:</strong> Webflora Technologies</p>
-                <p style="margin: 6px 0; font-size: 14px;"><strong>Client:</strong> ${clientCompanyName || clientName}</p>
-                <p style="margin: 6px 0; font-size: 14px;"><strong>Project Type:</strong> ${projectType}</p>
-                <p style="margin: 6px 0; font-size: 14px;"><strong>Contract Value:</strong> INR ${formattedAmount}</p>
-            </div>
 
-            <p style="font-size: 14px; color: #475569; margin: 20px 0;">
-                Please review the contract terms, payment schedules, and deliverables. You can review and digitally sign the agreement online below:
+            ${buildDetailTable([
+            { label: 'Agreement Ref', value: agreementId },
+            { label: 'Client', value: clientCompanyName || clientName },
+            { label: 'Project Type', value: projectType },
+            { label: 'Contract Value', value: formattedAmount, highlight: true }
+        ])}
+
+            <p style="margin: 16px 0 0 0; font-size: 13px; color: #64748b;">
+                Review the terms, payment schedule, and deliverables in the portal and add your signature to proceed.
             </p>
-            
-            <div style="text-align: center; margin: 30px 0 20px 0;">
-                <a href="${frontendUrl}/agreements" style="background-color: #ff4e1b; color: white; padding: 14px 30px; text-decoration: none; border-radius: 10px; font-weight: 700; font-size: 15px; display: inline-block;">Review & E-Sign Contract</a>
-            </div>
 
-            <p style="font-size: 13px; color: #6b7280; text-align: center; margin: 18px 0 0 0;">This link directs you to the secure Webflora Client Portal for digital signing.</p>
+            ${buildButton(`${frontendUrl}/agreements`, 'Review & Sign Agreement')}
         `;
 
-        const plainTextMessage = 
-            `Dear ${clientName},\n\n` +
-            `We are excited to partner with you on "${projectTitle}".\n` +
-            `Document Ref: ${agreementId}\n` +
-            `Project Type: ${projectType}\n` +
-            `Contract Value: INR ${formattedAmount}\n\n` +
-            `Please review and sign the agreement at: ${frontendUrl}/agreements\n\n` +
-            `Best regards,\nWebflora Technologies\nEmail: ${sender.email}`;
+        const plainTextMessage =
+            `Hi ${clientName},\n\n` +
+            `The IT Service Agreement for "${projectTitle}" is ready for review and digital signature.\n\n` +
+            `- Agreement Ref: ${agreementId}\n` +
+            `- Client: ${clientCompanyName || clientName}\n` +
+            `- Project Type: ${projectType}\n` +
+            `- Contract Value: ${formattedAmount}\n\n` +
+            `Review and sign here: ${frontendUrl}/agreements\n\n` +
+            `Regards,\nWebflora Technologies\n${sender.email}`;
 
         const mailOptions = {
             from: sender.from,
             to: email,
             replyTo: sender.replyTo,
-            subject: `Action Required: IT Service Agreement - ${projectTitle} (${agreementId})`,
+            subject: `Agreement Ready for Signature: ${projectTitle} (${agreementId})`,
             text: plainTextMessage,
             html: buildEmailTemplate({
-                title: 'IT Service Agreement',
-                subtitle: `Document Ref: ${agreementId}`,
-                contentHtml
+                category: 'Service Agreement',
+                title: projectTitle,
+                subtitle: `Document Ref ${agreementId}`,
+                preheader: `IT Service Agreement ${agreementId} (${formattedAmount}) is ready for signature.`,
+                contentHtml,
+                supportEmail: sender.email
             })
         };
 
-        const info = await transporter.sendMail(mailOptions);
-        console.log(`[sendAgreementEmail] Successfully sent agreement ${agreementId} to ${email} (MessageId: ${info.messageId})`);
+        const info = await sendMail(mailOptions);
+        console.log(`[sendAgreementEmail] Successfully sent agreement ${agreementId} to ${email} via ${info.provider} (MessageId: ${info.messageId})`);
         return { success: true, messageId: info.messageId };
     } catch (error) {
         console.error('[sendAgreementEmail Error]:', error.message);
@@ -392,39 +502,46 @@ export const sendPasswordResetOTP = async (email, otp) => {
             return { success: true, message: 'OTP was already sent recently.', duplicate: true };
         }
 
-        const transporter = getTransporter();
         const sender = getSenderDetails();
 
         const contentHtml = `
-            <div style="text-align: center;">
-                <p style="font-size: 15px; color: #475569; line-height: 1.6; margin-bottom: 24px;">
-                    We received a request to reset your password. Use the verification code below to proceed.<br>
-                    <strong>This code is valid for 10 minutes.</strong>
-                </p>
-                <div style="background-color: #f1f5f9; padding: 20px 32px; border-radius: 12px; display: inline-block; margin-bottom: 24px; border: 1px dashed #cbd5e1;">
-                    <span style="font-size: 36px; font-weight: 800; letter-spacing: 6px; color: #ff4e1b;">${otp}</span>
-                </div>
-                <p style="font-size: 13px; color: #94a3b8; line-height: 1.6; margin: 0;">
-                    If you did not request a password reset, you can safely ignore this email. Your account remains secure.
-                </p>
-            </div>
+            <p style="margin: 0 0 18px 0;">
+                Use the verification code below to reset your Webflora Management password. This code expires in <strong style="color: #0f172a;">10 minutes</strong>.
+            </p>
+
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 22px 0;">
+                <tr>
+                    <td align="center" style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 22px 16px;">
+                        <span style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 32px; font-weight: 700; letter-spacing: 8px; color: #0f172a;">
+                            ${escapeHtml(otp)}
+                        </span>
+                    </td>
+                </tr>
+            </table>
+
+            <p style="margin: 16px 0 0 0; font-size: 13px; color: #64748b;">
+                If you did not request a password reset, you can ignore this email.
+            </p>
         `;
 
         const mailOptions = {
             from: sender.from,
             to: email,
             replyTo: sender.replyTo,
-            subject: 'Password Reset Verification Code - Webflora Technologies',
-            text: `Your password reset verification code is: ${otp}\nThis code is valid for 10 minutes.\n\nWebflora Technologies`,
+            subject: 'Password Reset Code - Webflora Technologies',
+            text: `Your password reset verification code is: ${otp}\nThis code expires in 10 minutes.\n\nIf you did not request this, ignore this email.\n\nWebflora Technologies`,
             html: buildEmailTemplate({
-                title: 'Password Reset',
-                subtitle: 'Verification code for your account.',
-                contentHtml
+                category: 'Security',
+                title: 'Password Reset Code',
+                subtitle: 'Valid for 10 minutes',
+                preheader: `Your Webflora Management verification code is ${otp}.`,
+                contentHtml,
+                supportEmail: sender.email
             })
         };
 
-        const info = await transporter.sendMail(mailOptions);
-        console.log(`[sendPasswordResetOTP] Successfully sent OTP to ${email} (MessageId: ${info.messageId})`);
+        const info = await sendMail(mailOptions);
+        console.log(`[sendPasswordResetOTP] Successfully sent OTP to ${email} via ${info.provider} (MessageId: ${info.messageId})`);
         return { success: true, messageId: info.messageId };
     } catch (error) {
         console.error('[sendPasswordResetOTP Error]:', error.message);
@@ -433,18 +550,19 @@ export const sendPasswordResetOTP = async (email, otp) => {
 };
 
 /**
- * Generic document sender for Invoices, Purchase Orders, QC reports, and general business documents
+ * Generic document sender for Invoices, Purchase Orders, and business documents
  */
 export const sendDocumentEmail = async ({
     email,
-    documentType = "Document",
-    documentNo = "DOC-001",
-    clientName = "Valued Client",
+    documentType = 'Document',
+    documentNo = 'DOC-001',
+    clientName = 'Client',
     subject,
     message,
     amount,
     pdfBase64,
-    pdfBuffer
+    pdfBuffer,
+    pdfUrl
 }) => {
     try {
         if (!isValidEmail(email)) {
@@ -456,49 +574,47 @@ export const sendDocumentEmail = async ({
             return { success: true, message: `${documentType} email was already dispatched recently.`, duplicate: true };
         }
 
-        const transporter = getTransporter();
         const sender = getSenderDetails();
 
-        const cleanSubject = subject || `${documentType}: ${documentNo} - Webflora Technologies`;
-        const customMessage = message || `Please find attached the official ${documentType} (${documentNo}) from Webflora Technologies.`;
+        const cleanSubject = subject || `${documentType} ${documentNo} - Webflora Technologies`;
+        const customMessage = message || `Please find attached ${documentType} ${documentNo} from Webflora Technologies.`;
+        const filename = `${documentType}_${documentNo}.pdf`.replace(/[^a-zA-Z0-9._-]/g, '_');
 
         const attachments = [];
         if (pdfBuffer) {
             attachments.push({
-                filename: `${documentType}_${documentNo}.pdf`,
+                filename,
                 content: pdfBuffer,
                 contentType: 'application/pdf'
             });
         } else if (pdfBase64) {
             attachments.push({
-                filename: `${documentType}_${documentNo}.pdf`,
+                filename,
                 content: Buffer.from(pdfBase64, 'base64'),
                 contentType: 'application/pdf'
             });
         }
 
+        const downloadUrl = pdfUrl || null;
+
         const contentHtml = `
-            <p style="font-size: 16px; margin: 0 0 16px 0;">Hello <strong>${clientName}</strong>,</p>
-            <p style="font-size: 14px; color: #475569; line-height: 1.6; margin: 0 0 20px 0;">
-                ${customMessage.replace(/\n/g, '<br/>')}
+            <p style="margin: 0 0 16px 0;">Hi <strong style="color: #0f172a;">${escapeHtml(clientName)}</strong>,</p>
+            <p style="margin: 0 0 18px 0;">
+                ${formatMultilineHtml(customMessage)}
             </p>
-            
-            <div style="background-color: #fff7ed; padding: 22px; border-radius: 14px; margin: 20px 0; border: 1px solid #ffedd5;">
-                <p style="margin: 0 0 10px 0; font-weight: 800; color: #c2410c; text-transform: uppercase; font-size: 11px;">${documentType} Details</p>
-                <p style="margin: 4px 0; font-size: 14px;"><strong>Reference No:</strong> ${documentNo}</p>
-                ${amount ? `<p style="margin: 4px 0; font-size: 14px;"><strong>Amount:</strong> ${amount}</p>` : ''}
-            </div>
 
-            ${attachments.length > 0 ? `
-            <div style="background-color: #f0fdf4; padding: 14px 18px; border-radius: 10px; margin: 20px 0; border: 1px solid #bbf7d0;">
-                <p style="margin: 0; color: #166534; font-size: 13px; font-weight: 600;">
-                    📎 <strong>Attached Document:</strong> The official ${documentType} PDF is attached for your records.
-                </p>
-            </div>
-            ` : ''}
+            ${buildDetailTable([
+            { label: 'Document Type', value: documentType },
+            { label: 'Reference No.', value: documentNo },
+            amount ? { label: 'Amount', value: amount, highlight: true } : null
+        ])}
 
-            <p style="color: #64748b; font-size: 13px; margin: 20px 0 0 0;">
-                If you have any questions, please reply directly to this email or reach us at ${sender.email}.
+            ${downloadUrl ? buildButton(downloadUrl, `Download ${documentType} PDF`) : ''}
+
+            ${attachments.length > 0 ? buildAttachmentNotice(filename, `Official ${documentType} PDF for your records.`) : ''}
+
+            <p style="margin: 18px 0 0 0; font-size: 13px; color: #64748b;">
+                Reply to this email if you need any clarification.
             </p>
         `;
 
@@ -507,17 +623,20 @@ export const sendDocumentEmail = async ({
             to: email,
             replyTo: sender.replyTo,
             subject: cleanSubject,
-            text: `Hello ${clientName},\n\n${customMessage}\n\nDocument Reference: ${documentNo}\n\nWebflora Technologies`,
+            text: `Hi ${clientName},\n\n${customMessage}\n\nDocument Type: ${documentType}\nReference No.: ${documentNo}${amount ? `\nAmount: ${amount}` : ''}${downloadUrl ? `\nDownload PDF: ${downloadUrl}` : ''}\n\nWebflora Technologies`,
             html: buildEmailTemplate({
-                title: documentType,
-                subtitle: `Reference: ${documentNo}`,
-                contentHtml
+                category: documentType,
+                title: `${documentType} ${documentNo}`,
+                subtitle: 'Webflora Technologies',
+                preheader: `${documentType} ${documentNo}${amount ? ` (${amount})` : ''} from Webflora Technologies.`,
+                contentHtml,
+                supportEmail: sender.email
             }),
             attachments
         };
 
-        const info = await transporter.sendMail(mailOptions);
-        console.log(`[sendDocumentEmail] Successfully sent ${documentType} ${documentNo} to ${email} (MessageId: ${info.messageId})`);
+        const info = await sendMail(mailOptions);
+        console.log(`[sendDocumentEmail] Successfully sent ${documentType} ${documentNo} to ${email} via ${info.provider} (MessageId: ${info.messageId})`);
         return { success: true, messageId: info.messageId };
     } catch (error) {
         console.error('[sendDocumentEmail Error]:', error.message);
@@ -536,15 +655,14 @@ export const sendNewLeadEmail = async (recipients, leadData) => {
         }
 
         const validRecipients = (Array.isArray(recipients) ? recipients : [recipients])
-            .map(r => typeof r === 'string' ? { email: r.trim() } : { email: r?.email?.trim(), name: r?.name })
-            .filter(r => isValidEmail(r.email));
+            .map((r) => (typeof r === 'string' ? { email: r.trim() } : { email: r?.email?.trim(), name: r?.name }))
+            .filter((r) => isValidEmail(r.email));
 
         if (validRecipients.length === 0) {
             console.log('[sendNewLeadEmail] No valid recipient email addresses.');
             return { success: false, message: 'No valid recipient emails' };
         }
 
-        const transporter = getTransporter();
         const sender = getSenderDetails();
         const frontendUrl = process.env.FRONTEND_URL || 'https://crm.webfloratechnologies.com';
 
@@ -555,109 +673,66 @@ export const sendNewLeadEmail = async (recipients, leadData) => {
             address,
             source,
             notes,
-            interestStatus = "Pending",
+            interestStatus = 'Pending',
             followUpDate,
-            createdByName = "Staff",
-            createdByRole = "User"
+            createdByName = 'Staff',
+            createdByRole = 'User'
         } = leadData;
 
         const formattedFollowUp = followUpDate
             ? new Date(followUpDate).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
             : 'Not scheduled';
 
+        const contactPhoneHtml = contactNumber
+            ? `<a href="tel:${escapeHtml(contactNumber)}" style="color: #0f172a; text-decoration: none;">${escapeHtml(contactNumber)}</a>`
+            : 'N/A';
+
+        const leadEmailHtml = leadEmail
+            ? `<a href="mailto:${escapeHtml(leadEmail)}" style="color: #ff4e1b; text-decoration: none;">${escapeHtml(leadEmail)}</a>`
+            : '<span style="color: #94a3b8;">Not provided</span>';
+
+        const statusBadgeHtml = `<span style="display: inline-block; padding: 2px 10px; border-radius: 9999px; font-size: 12px; font-weight: 600; background-color: #fff7ed; color: #c2410c; border: 1px solid #fed7aa;">${escapeHtml(interestStatus)}</span>`;
+
         const contentHtml = `
-            <p style="font-size: 16px; margin: 0 0 16px 0; color: #1e293b;">
-                A new business lead <strong>"${leadName}"</strong> has been added to the CRM system.
+            <p style="margin: 0 0 18px 0;">
+                <strong style="color: #0f172a;">${escapeHtml(createdByName)}</strong> (${escapeHtml(createdByRole)}) added a new lead to the CRM.
             </p>
 
-            <div style="background-color: #f8fafc; padding: 24px; border-radius: 12px; margin: 20px 0; border: 1px solid #e2e8f0;">
-                <div style="font-size: 11px; font-weight: 800; color: #ff4e1b; text-transform: uppercase; letter-spacing: 0.1em; margin-bottom: 16px;">
-                    Lead Summary
-                </div>
-                
-                <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
-                    <tr>
-                        <td style="padding: 7px 0; color: #64748b; width: 140px;"><strong>Client / Company:</strong></td>
-                        <td style="padding: 7px 0; color: #0f172a; font-weight: 700;">${leadName}</td>
-                    </tr>
-                    <tr>
-                        <td style="padding: 7px 0; color: #64748b;"><strong>Contact Number:</strong></td>
-                        <td style="padding: 7px 0; color: #0f172a; font-weight: 600;">
-                            <a href="tel:${contactNumber}" style="color: #0f172a; text-decoration: none;">${contactNumber}</a>
-                        </td>
-                    </tr>
-                    <tr>
-                        <td style="padding: 7px 0; color: #64748b;"><strong>Email:</strong></td>
-                        <td style="padding: 7px 0; color: #0f172a;">
-                            ${leadEmail ? `<a href="mailto:${leadEmail}" style="color: #ff4e1b; text-decoration: none;">${leadEmail}</a>` : '<span style="color: #94a3b8; font-style: italic;">Not provided</span>'}
-                        </td>
-                    </tr>
-                    ${source ? `
-                    <tr>
-                        <td style="padding: 7px 0; color: #64748b;"><strong>Lead Source:</strong></td>
-                        <td style="padding: 7px 0; color: #0f172a;">${source}</td>
-                    </tr>
-                    ` : ''}
-                    ${address ? `
-                    <tr>
-                        <td style="padding: 7px 0; color: #64748b;"><strong>Location:</strong></td>
-                        <td style="padding: 7px 0; color: #0f172a;">${address}</td>
-                    </tr>
-                    ` : ''}
-                    <tr>
-                        <td style="padding: 7px 0; color: #64748b;"><strong>Interest Status:</strong></td>
-                        <td style="padding: 7px 0; color: #0f172a;">
-                            <span style="display: inline-block; padding: 2px 10px; border-radius: 9999px; font-size: 12px; font-weight: 700; background-color: #fef3c7; color: #92400e;">
-                                ${interestStatus}
-                            </span>
-                        </td>
-                    </tr>
-                    <tr>
-                        <td style="padding: 7px 0; color: #64748b;"><strong>Next Follow-Up:</strong></td>
-                        <td style="padding: 7px 0; color: #0f172a; font-weight: 600;">${formattedFollowUp}</td>
-                    </tr>
-                    <tr>
-                        <td style="padding: 7px 0; color: #64748b;"><strong>Registered By:</strong></td>
-                        <td style="padding: 7px 0; color: #475569;">${createdByName} (${createdByRole})</td>
-                    </tr>
-                    ${notes ? `
-                    <tr>
-                        <td style="padding: 10px 0 0 0; color: #64748b; vertical-align: top;"><strong>Notes / Scope:</strong></td>
-                        <td style="padding: 10px 0 0 0; color: #334155; font-style: italic; line-height: 1.5;">"${notes}"</td>
-                    </tr>
-                    ` : ''}
-                </table>
-            </div>
+            ${buildDetailTable([
+            { label: 'Client / Company', value: leadName },
+            { label: 'Phone', value: contactPhoneHtml, rawHtml: true },
+            { label: 'Email', value: leadEmailHtml, rawHtml: true },
+            source ? { label: 'Source', value: source } : null,
+            address ? { label: 'Location', value: address } : null,
+            { label: 'Interest Status', value: statusBadgeHtml, rawHtml: true },
+            { label: 'Next Follow-Up', value: formattedFollowUp },
+            notes ? { label: 'Notes', value: notes } : null
+        ])}
 
-            <div style="text-align: center; margin: 28px 0 20px 0;">
-                <a href="${frontendUrl}/leads" style="background-color: #ff4e1b; color: #ffffff; padding: 12px 28px; text-decoration: none; border-radius: 8px; font-weight: 700; font-size: 14px; display: inline-block;">
-                    Open Leads in CRM &rarr;
-                </a>
-            </div>
-
-            <p style="color: #94a3b8; font-size: 12px; text-align: center; margin: 16px 0 0 0;">
-                You received this notification because your account has access to the Leads module in Webflora Management.
-            </p>
+            ${buildButton(`${frontendUrl}/leads`, 'View Lead in CRM')}
         `;
 
-        const recipientEmails = [...new Set(validRecipients.map(r => r.email))];
+        const recipientEmails = [...new Set(validRecipients.map((r) => r.email))];
 
         const mailOptions = {
             from: sender.from,
             to: sender.email,
             bcc: recipientEmails,
             replyTo: sender.replyTo,
-            subject: `New Lead Added: ${leadName} - Webflora CRM`,
-            text: `A new lead "${leadName}" has been added by ${createdByName} (${createdByRole}).\nContact: ${contactNumber}\nEmail: ${leadEmail || 'N/A'}\nInterest: ${interestStatus}\nNext Follow-up: ${formattedFollowUp}\n\nLogin to view: ${frontendUrl}/leads`,
+            subject: `New Lead: ${leadName} - Webflora CRM`,
+            text: `New lead "${leadName}" added by ${createdByName} (${createdByRole}).\nPhone: ${contactNumber}\nEmail: ${leadEmail || 'N/A'}\nInterest: ${interestStatus}\nNext Follow-up: ${formattedFollowUp}\n\nOpen CRM: ${frontendUrl}/leads`,
             html: buildEmailTemplate({
-                title: 'New Lead Registered',
-                subtitle: `Lead: ${leadName}`,
-                contentHtml
+                category: 'CRM Notification',
+                title: leadName,
+                subtitle: `Added by ${createdByName} (${createdByRole})`,
+                preheader: `New lead ${leadName} (${interestStatus}) added by ${createdByName}.`,
+                contentHtml,
+                supportEmail: sender.email
             })
         };
 
-        const info = await transporter.sendMail(mailOptions);
-        console.log(`[sendNewLeadEmail] Notification delivered to ${recipientEmails.length} recipient(s) for lead "${leadName}" (MessageId: ${info.messageId})`);
+        const info = await sendMail(mailOptions);
+        console.log(`[sendNewLeadEmail] Notification delivered to ${recipientEmails.length} recipient(s) for lead "${leadName}" via ${info.provider} (MessageId: ${info.messageId})`);
         return { success: true, messageId: info.messageId, count: recipientEmails.length };
     } catch (error) {
         console.error('[sendNewLeadEmail Error]:', error.message);
