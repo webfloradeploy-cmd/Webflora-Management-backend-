@@ -1,4 +1,5 @@
 import { sendMail, getSenderDetails, isDuplicateSend, isValidEmail, verifyEmailConfig } from '../config/emailConfig.js';
+import { CRM_ORIGIN } from '../config/crmUrl.js';
 
 export { verifyEmailConfig };
 
@@ -182,7 +183,7 @@ export const sendWelcomeEmail = async (email, password, name, role) => {
         }
 
         const sender = getSenderDetails();
-        const frontendUrl = process.env.FRONTEND_URL || 'https://webflora-management-frontend.vercel.app';
+        const loginUrl = `${CRM_ORIGIN}/login`;
 
         const contentHtml = `
             <p style="margin: 0 0 16px 0;">Hi <strong style="color: #0f172a;">${escapeHtml(name)}</strong>,</p>
@@ -199,7 +200,7 @@ export const sendWelcomeEmail = async (email, password, name, role) => {
                 Change this temporary password immediately after your first sign-in. If you run into any trouble, email <a href="mailto:${escapeHtml(sender.email)}" style="color: #ff4e1b; text-decoration: none;">${escapeHtml(sender.email)}</a>.
             </p>
 
-            ${buildButton(`${frontendUrl}/login`, 'Sign in to Dashboard')}
+            ${buildButton(loginUrl, 'Sign in to Dashboard')}
         `;
 
         const mailOptions = {
@@ -207,7 +208,7 @@ export const sendWelcomeEmail = async (email, password, name, role) => {
             to: email,
             replyTo: sender.replyTo,
             subject: 'Your Webflora Management account is ready',
-            text: `Hi ${name},\n\nYour ${role} account for Webflora Management is ready.\n\nLogin Email: ${email}\nTemporary Password: ${password}\nSign in: ${frontendUrl}/login\n\nPlease change your password after your first sign-in.\n\nWebflora Technologies`,
+            text: `Hi ${name},\n\nYour ${role} account for Webflora Management is ready.\n\nLogin Email: ${email}\nTemporary Password: ${password}\nSign in: ${loginUrl}\n\nPlease change your password after your first sign-in.\n\nWebflora Technologies`,
             html: buildEmailTemplate({
                 category: 'Onboarding',
                 title: 'Your account is ready',
@@ -244,7 +245,7 @@ export const sendHandoverEmail = async (data) => {
         }
 
         const sender = getSenderDetails();
-        const frontendUrl = process.env.FRONTEND_URL || 'https://webflora-management-frontend.vercel.app';
+        const handoverUrl = `${CRM_ORIGIN}/handovers`;
         const formattedDeadline = deadline
             ? new Date(deadline).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
             : 'Flexible';
@@ -265,7 +266,7 @@ export const sendHandoverEmail = async (data) => {
                 Keep your daily activity logs updated for this project in the CRM.
             </p>
 
-            ${buildButton(`${frontendUrl}/handovers`, 'Open Project Handovers')}
+            ${buildButton(handoverUrl, 'Open Project Handovers')}
         `;
 
         const mailOptions = {
@@ -273,7 +274,7 @@ export const sendHandoverEmail = async (data) => {
             to: email,
             replyTo: sender.replyTo,
             subject: `Project Assigned: ${projectTitle}`,
-            text: `Hi ${name},\n\nYou have been assigned as the lead for "${projectTitle}".\nTarget Deadline: ${formattedDeadline}\n${instructions ? `Instructions: ${instructions}\n` : ''}\nView in CRM: ${frontendUrl}/handovers\n\nWebflora Technologies`,
+            text: `Hi ${name},\n\nYou have been assigned as the lead for "${projectTitle}".\nTarget Deadline: ${formattedDeadline}\n${instructions ? `Instructions: ${instructions}\n` : ''}\nView in CRM: ${handoverUrl}\n\nWebflora Technologies`,
             html: buildEmailTemplate({
                 category: 'Project Handover',
                 title: 'New Project Assignment',
@@ -430,7 +431,7 @@ export const sendAgreementEmail = async (data) => {
         }
 
         const sender = getSenderDetails();
-        const frontendUrl = process.env.FRONTEND_URL || 'https://webflora-management-frontend.vercel.app';
+        const agreementUrl = `${CRM_ORIGIN}/agreements`;
         const formattedAmount = `INR ${Number(totalCost).toLocaleString('en-IN')}`;
 
         const contentHtml = `
@@ -450,7 +451,7 @@ export const sendAgreementEmail = async (data) => {
                 Review the terms, payment schedule, and deliverables in the portal and add your signature to proceed.
             </p>
 
-            ${buildButton(`${frontendUrl}/agreements`, 'Review & Sign Agreement')}
+            ${buildButton(agreementUrl, 'Review & Sign Agreement')}
         `;
 
         const plainTextMessage =
@@ -460,7 +461,7 @@ export const sendAgreementEmail = async (data) => {
             `- Client: ${clientCompanyName || clientName}\n` +
             `- Project Type: ${projectType}\n` +
             `- Contract Value: ${formattedAmount}\n\n` +
-            `Review and sign here: ${frontendUrl}/agreements\n\n` +
+            `Review and sign here: ${agreementUrl}\n\n` +
             `Regards,\nWebflora Technologies\n${sender.email}`;
 
         const mailOptions = {
@@ -664,7 +665,7 @@ export const sendNewLeadEmail = async (recipients, leadData) => {
         }
 
         const sender = getSenderDetails();
-        const frontendUrl = process.env.FRONTEND_URL || 'https://crm.webfloratechnologies.com';
+        const leadsUrl = `${CRM_ORIGIN}/leads`;
 
         const {
             leadName,
@@ -709,7 +710,7 @@ export const sendNewLeadEmail = async (recipients, leadData) => {
             notes ? { label: 'Notes', value: notes } : null
         ])}
 
-            ${buildButton(`${frontendUrl}/leads`, 'View Lead in CRM')}
+            ${buildButton(leadsUrl, 'View Lead in CRM')}
         `;
 
         const recipientEmails = [...new Set(validRecipients.map((r) => r.email))];
@@ -720,7 +721,7 @@ export const sendNewLeadEmail = async (recipients, leadData) => {
             bcc: recipientEmails,
             replyTo: sender.replyTo,
             subject: `New Lead: ${leadName} - Webflora CRM`,
-            text: `New lead "${leadName}" added by ${createdByName} (${createdByRole}).\nPhone: ${contactNumber}\nEmail: ${leadEmail || 'N/A'}\nInterest: ${interestStatus}\nNext Follow-up: ${formattedFollowUp}\n\nOpen CRM: ${frontendUrl}/leads`,
+            text: `New lead "${leadName}" added by ${createdByName} (${createdByRole}).\nPhone: ${contactNumber}\nEmail: ${leadEmail || 'N/A'}\nInterest: ${interestStatus}\nNext Follow-up: ${formattedFollowUp}\n\nOpen CRM: ${leadsUrl}`,
             html: buildEmailTemplate({
                 category: 'CRM Notification',
                 title: leadName,

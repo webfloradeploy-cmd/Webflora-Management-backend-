@@ -23,6 +23,7 @@ import quotationRoutes from './route/quotationRoute.js';
 import agreementRoutes from './route/agreementRoute.js';
 import settingsRoute from './route/settingsRoute.js';
 import { verifyEmailConfig } from './utils/emailService.js';
+import { CRM_ORIGIN } from './config/crmUrl.js';
 import { backfillUniqueIds, syncProjectAndHandoverStatuses } from './utils/idGenerator.js';
 
 dotenv.config();
@@ -34,8 +35,7 @@ const allowedOrigins = [
     'http://localhost:5173', 
     'http://localhost:8080', 
     'http://localhost:8081', 
-    'https://webflora-management-frontend.vercel.app', 
-    'https://crm.webfloratechnologies.com'
+    CRM_ORIGIN
 ];
 
 const checkCorsOrigin = (origin, callback) => {

@@ -21,17 +21,18 @@ const Addintern = async (req, res) => {
       salary,
     } = req.body;
 
-    // Validate required fields
-    if (
-      !name ||
-      !email ||
-      !password ||
-      !phone ||
-      !address ||
-      !duration ||
-      !salary
-    ) {
-      return res.status(400).json({ message: "All fields are required!" });
+    const requiredFields = { name: "Full Name", email: "Email", password: "Password", duration: "Duration", salary: "Monthly Stipend", phone: "Phone Number", address: "Residential Address" };
+    const missing = Object.entries(requiredFields)
+      .filter(([key]) => req.body[key] == null || String(req.body[key]).trim() === "")
+      .map(([, label]) => label);
+    if (missing.length) {
+      return res.status(400).json({ message: `Please complete the following fields: ${missing.join(", ")}.` });
+    }
+    if (!["string", "number"].includes(typeof salary) || !Number.isFinite(Number(salary)) || Number(salary) < 0) {
+      return res.status(400).json({ message: "Monthly Stipend must be zero or greater." });
+    }
+    if (String(phone).trim().length < 10) {
+      return res.status(400).json({ message: "Phone Number must be at least 10 characters." });
     }
 
     // Prevent duplicate email

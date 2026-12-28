@@ -1,5 +1,6 @@
 import nodemailer from 'nodemailer';
 import dotenv from 'dotenv';
+import { CRM_ORIGIN } from '../config/crmUrl.js';
 dotenv.config();
 
 /**
@@ -19,7 +20,6 @@ export const sendWelcomeEmail = async (email, password, name, role) => {
             }
         });
 
-        const frontendUrl = 'https://webflora-management-frontend.vercel.app';
         
         const mailOptions = {
             from: `"Webflora Management" <${process.env.EMAIL_USER}>`,
@@ -43,7 +43,7 @@ export const sendWelcomeEmail = async (email, password, name, role) => {
                         <p style="color: #ef4444; font-weight: bold;">Important: For security reasons, please change your password immediately after your first login.</p>
                         
                         <div style="text-align: center; margin: 30px 0;">
-                            <a href="${frontendUrl}/login" style="background-color: #4f46e5; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px; font-weight: bold; display: inline-block;">Login to Dashboard</a>
+                            <a href="${CRM_ORIGIN}/login" style="background-color: #4f46e5; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px; font-weight: bold; display: inline-block;">Login to Dashboard</a>
                         </div>
 
                         <p>If you have any questions, please contact the administrator.</p>
