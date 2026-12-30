@@ -44,6 +44,30 @@ const attendanceSchema = new mongoose.Schema({
     }
 });
 
+attendanceSchema.index({ userId: 1, date: 1 }, { unique: true });
+
 const Attendance = mongoose.model("attendance", attendanceSchema);
+
+let indexesEnsured = false;
+
+export const ensureAttendanceIndexes = async () => {
+    if (indexesEnsured) return;
+    try {
+        const indexes = await Attendance.collection.indexes();
+        const hasStaleIndex = indexes.some((idx) => idx.name === "employeeId_1_date_1");
+        if (hasStaleIndex) {
+            await Attendance.collection.dropIndex("employeeId_1_date_1");
+            console.log("[Attendance] Dropped stale index employeeId_1_date_1");
+        }
+        await Attendance.createIndexes();
+        indexesEnsured = true;
+    } catch (err) {
+        if (err?.code === 27 || err?.codeName === "IndexNotFound") {
+            indexesEnsured = true;
+        } else {
+            console.warn("[Attendance Index Warning]:", err.message);
+        }
+    }
+};
 
 export default Attendance;

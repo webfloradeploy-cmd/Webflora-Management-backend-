@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import dns from 'dns';
+import { ensureAttendanceIndexes } from '../model/attendanceModel.js';
 
 let cachedPromise = null;
 
@@ -30,8 +31,9 @@ const connectDB = async () => {
     cachedPromise = mongoose.connect(uri, {
         serverSelectionTimeoutMS: 10000,
         socketTimeoutMS: 45000,
-    }).then((m) => {
+    }).then(async (m) => {
         console.log("DB Connected successfully");
+        await ensureAttendanceIndexes();
         return m;
     }).catch(err => {
         cachedPromise = null;

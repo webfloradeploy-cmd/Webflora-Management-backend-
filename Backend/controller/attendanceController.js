@@ -1,4 +1,4 @@
-import Attendance from "../model/attendanceModel.js";
+import Attendance, { ensureAttendanceIndexes } from "../model/attendanceModel.js";
 import Employee from "../model/employeeModel.js";
 import Intern from "../model/internModel.js";
 
@@ -28,7 +28,7 @@ const createAttendance = async (req, res) => {
             return res.status(404).json({ message: "User not found" });
         }
 
-        const attendance = await Attendance.create({
+        const payload = {
             userId,
             userModel: userRole,
             userName: user.name,
@@ -36,7 +36,19 @@ const createAttendance = async (req, res) => {
             date: normalizedDate,
             status,
             timeIn
-        });
+        };
+
+        let attendance;
+        try {
+            attendance = await Attendance.create(payload);
+        } catch (createErr) {
+            if (createErr?.code === 11000 && createErr?.message?.includes("employeeId_1_date_1")) {
+                await ensureAttendanceIndexes();
+                attendance = await Attendance.create(payload);
+            } else {
+                throw createErr;
+            }
+        }
 
         res.status(201).json(attendance);
     } catch (error) {
